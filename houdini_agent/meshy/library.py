@@ -21,7 +21,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import config
-from .client import MeshyClient, MeshyError
+from .client import MeshyClient, MeshyError, normalize_task
 
 # 同步哪些能力的任务（端点见 config.ENDPOINTS）
 KINDS_3D = ("text-to-3d", "image-to-3d", "multi-image-to-3d", "retexture", "remesh")
@@ -107,6 +107,7 @@ def _ts(v):
 
 
 def _record(kind, task, old):
+    task = normalize_task(task)
     tid = str(task.get("id") or task.get("task_id") or "")
     model_urls = task.get("model_urls") or {}
     tex = (task.get("texture_urls") or [{}])[0] or {}
@@ -367,6 +368,7 @@ def ensure_model(asset_id, fmt="glb", textures=True, should_stop=None):
     if not os.path.isfile(model) or need_tex:
         client = MeshyClient()
         task = client.get_task(r["kind"], tid)          # 重新取，拿到未过期的下载地址
+        task = normalize_task(task)
         urls = task.get("model_urls") or {}
         if not os.path.isfile(model):
             url = urls.get(fmt)

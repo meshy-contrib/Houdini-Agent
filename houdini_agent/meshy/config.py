@@ -16,25 +16,28 @@ API_BASE = "https://api.meshy.ai"
 
 # 图生 3D 默认几何模型：Meshy T3（默认出四边面，面数 100–15000 quads）。
 # 用户明确指定模型或要高模 / 影视级细节时才换（latest = Meshy 7.5，可加 geometry_resolution）。
-DEFAULT_3D_MODEL = "meshy-t3-preview"
+DEFAULT_3D_MODEL = "meshy-t3"
 HIGH_DETAIL_3D_MODEL = "latest"
-# Smart Topology 模型：直接按 target_polycount 出网格；v1 接口要求同时带 model_type=smart-topology
-SMART_TOPOLOGY_MODELS = ("meshy-t3-preview", "meshy-t2.5", "meshy-t2", "meshy-smart-topology-latest")
+DEFAULT_TEXTURE_MODEL = "meshy-7"
+# Smart Topology 模型：直接按 target_polycount 出网格
+SMART_TOPOLOGY_MODELS = ("meshy-t3", "meshy-t2.5", "meshy-t2", "meshy-smart-topology-latest")
 
-# 各能力对应的 endpoint 前缀（注意 text-to-3d 是 v2，其余是 v1）
+TASKS_ENDPOINT = "/openapi/v2/tasks"
 ENDPOINTS = {
-    "image-to-3d":   "/openapi/v1/image-to-3d",
-    "multi-image-to-3d": "/openapi/v1/multi-image-to-3d",
+    "image-to-3d":   "/openapi/v2/image-to-3d",
+    "multi-image-to-3d": "/openapi/v2/multi-image-to-3d",
     "text-to-3d":    "/openapi/v2/text-to-3d",
-    "text-to-image": "/openapi/v1/text-to-image",
-    "image-to-image": "/openapi/v1/image-to-image",
-    "retexture":     "/openapi/v1/retexture",
-    "remesh":        "/openapi/v1/remesh",
+    "text-to-image": "/openapi/v2/text-to-image",
+    "image-to-image": "/openapi/v2/image-to-image",
+    "retexture":     "/openapi/v2/retexture",
+    "remesh":        "/openapi/v2/remesh",
     # 绑定/动画（自动 rig 人形角色 + 套预设动作；rig→animate 两阶段）
-    "rigging":       "/openapi/v1/rigging",
-    "animation":     "/openapi/v1/animations",
-    "balance":       "/openapi/v1/balance",
+    "rigging":       "/openapi/v2/rigging",
+    "animation":     "/openapi/v2/animations",
+    "balance":       "/openapi/v2/balance",
 }
+
+TASK_TYPES = {"rigging": "rig", "animation": "animate"}
 
 _ENV_VARS = ("MESHY_API_KEY", "DCC_AI_MESHY_API_KEY")
 _CONFIG_KEY = "meshy_api_key"

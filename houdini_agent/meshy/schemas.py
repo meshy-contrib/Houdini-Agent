@@ -27,7 +27,7 @@ _IMAGE_TO_3D = {
                 "count": {"type": "integer",
                           "description": "并行生成的模型变体数量，默认 1，最多 4"},
                 "ai_model": {"type": "string",
-                             "description": "几何模型，默认 meshy-t3-preview（Meshy T3，干净的四边面网格）。"
+                             "description": "几何模型，默认 meshy-t3（Meshy T3，干净的四边面网格）。"
                                             "除非用户明确指定模型，或要高模 / 影视级细节，否则省略。"
                                             "高模用 latest（Meshy 7.5，可配 geometry_resolution）；"
                                             "其它：meshy-7.1 / meshy-6 / meshy-6-lite / meshy-t2.5（三角面低模）/ meshy-t2"},

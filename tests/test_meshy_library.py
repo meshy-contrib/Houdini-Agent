@@ -83,6 +83,19 @@ def test_incremental_sync_stops_on_known_page(env):
     assert len(FakeClient.downloads) == n                  # 没有新任务就不再下载
 
 
+def test_sync_and_fetch_v2_model(env):
+    task = FakeClient.data["image-to-3d"][0]
+    task["input"] = {"prompt": task.pop("prompt"), "input_task_id": "source"}
+    task["output"] = {key: task.pop(key) for key in ("model_urls", "texture_urls", "thumbnail_url")}
+    lib.sync()
+    rec = lib.get(task["id"])
+    assert rec["prompt"] == "rock " + task["id"]
+    assert rec["source_task"] == "source"
+    assert rec["formats"] == ["fbx", "glb"]
+    got = lib.ensure_model(task["id"])
+    assert os.path.isfile(got["model"]) and "base_color" in got["textures"]
+
+
 def test_prefix_must_be_unique(env):
     lib.sync()
     assert lib.get("01a2") is None                         # 两个 id 共享这个前缀

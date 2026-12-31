@@ -19,8 +19,9 @@ def test_default_body_is_t3_smart_topology():
     c.create_image_to_3d("data:image/png;base64,AA")
     kind, body = c.posts[0]
     assert kind == "image-to-3d"
-    assert body["ai_model"] == "meshy-t3-preview"
-    assert body["model_type"] == "smart-topology"      # v1 要求
+    assert body["ai_model"] == "meshy-t3"
+    assert "model_type" not in body
+    assert body["texture_model"] == "meshy-7"
     assert "should_remesh" not in body
     assert "topology" not in body and "target_polycount" not in body   # 用 Meshy 默认（四边面 7500）
 
@@ -36,11 +37,11 @@ def test_standard_model_body_keeps_remesh_defaults():
 
 def test_model_poly_ranges():
     mp = network_ops._model_poly
-    assert mp("meshy-t3-preview", None, 30000) == 15000          # 四边面上限
-    assert mp("meshy-t3-preview", "triangle", 30000) == 30000
+    assert mp("meshy-t3", None, 30000) == 15000          # 四边面上限
+    assert mp("meshy-t3", "triangle", 30000) == 30000
     assert mp("meshy-t2", None, 20000) == 15000
     assert mp("latest", None, 500000) == 300000
-    assert mp("meshy-t3-preview", None, None) is None
+    assert mp("meshy-t3", None, None) is None
 
 
 def _produce(monkeypatch, **kw):
@@ -60,7 +61,7 @@ def _produce(monkeypatch, **kw):
 
 def test_produce_defaults_to_t3_quad_with_fbx(monkeypatch):
     seen = _produce(monkeypatch)
-    assert seen["ai_model"] == "meshy-t3-preview"
+    assert seen["ai_model"] == "meshy-t3"
     assert seen["target_formats"] == ["glb", "fbx"]
     assert seen["target_polycount"] is None
 

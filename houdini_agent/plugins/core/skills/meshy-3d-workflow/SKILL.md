@@ -52,7 +52,7 @@ import_3d_asset(...)                        # 导入 /obj 下 geo 节点
 
 ### 几何模型（默认 Meshy T3）
 
-`meshy_image_to_3d` 默认用 **Meshy T3**（`meshy-t3-preview`）：直接出干净的四边面网格，面数 100–15000 个四边面
+`meshy_image_to_3d` 默认用 **Meshy T3**（`meshy-t3`）：直接出干净的四边面网格，面数 100–15000 个四边面
 （默认 7500），便于编辑、细分、绑定。**不要传 `ai_model`**，除非：
 - 用户明确点名某个模型 → 用它；
 - 用户要高模 / 影视级 / 最大细节 → `ai_model="latest"`（Meshy 7.5），需要时加 `geometry_resolution="2k"|"4k"`

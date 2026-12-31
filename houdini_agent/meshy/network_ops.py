@@ -16,7 +16,7 @@ import threading
 import uuid
 
 from . import config
-from .client import MeshyClient, MeshyError
+from .client import MeshyClient, MeshyError, normalize_task
 
 # Meshy 生图模型（Text to Image / Image to Image 的 ai_model，与 docs.meshy.ai 一致）：(id, 设置页显示名)
 MESHY_IMAGE_CHOICES = (
@@ -101,8 +101,8 @@ def _clamp_poly(v, default=30000):
 
 # Smart Topology 模型的面数范围（超出 Meshy 直接 400）；(模型, 拓扑) → (最小, 最大)
 _SMART_POLY_RANGE = {
-    ("meshy-t3-preview", "quad"): (100, 15000),
-    ("meshy-t3-preview", "triangle"): (100, 30000),
+    ("meshy-t3", "quad"): (100, 15000),
+    ("meshy-t3", "triangle"): (100, 30000),
     ("meshy-t2.5", None): (100, 30000),
     ("meshy-smart-topology-latest", None): (100, 30000),
     ("meshy-t2", None): (100, 15000),
@@ -118,7 +118,7 @@ def _model_poly(model, topology, v):
     except (TypeError, ValueError):
         return None
     if model in config.SMART_TOPOLOGY_MODELS:
-        key = (model, topology or "quad") if model == "meshy-t3-preview" else (model, None)
+        key = (model, topology or "quad") if model == config.DEFAULT_3D_MODEL else (model, None)
         lo, hi = _SMART_POLY_RANGE[key]
         return max(lo, min(n, hi))
     return max(_POLY_MIN, min(n, _POLY_MAX))
@@ -177,6 +177,7 @@ def _model_to_arg(model_path):
 
 def _download_assets(client, task, task_id):
     """下载 glb + 各 PBR 贴图到 cache/meshy/<task_id>/，返回 data 字典。"""
+    task = normalize_task(task)
     dest = config.assets_dir(task_id)
     out = {"task_id": task_id, "asset_dir": dest, "glb": None,
            "texture_dir": None, "textures": {}, "thumbnail": None,
@@ -291,7 +292,7 @@ def _produce_image_to_3d(client, kwargs, should_stop, on_progress=None):
     topo = _norm_topology(kwargs.get("topology"), None)
     poly = _model_poly(model, topo, kwargs.get("target_polycount"))
     # T3 四边面：GLB 只能存三角面，同时要一份 FBX 保留四边面
-    formats = ["glb", "fbx"] if model == "meshy-t3-preview" and topo != "triangle" else None
+    formats = ["glb", "fbx"] if model == config.DEFAULT_3D_MODEL and topo != "triangle" else None
     enable_pbr = bool(kwargs.get("enable_pbr", True))
     task_id = client.create_image_to_3d(
         image_arg, enable_pbr=enable_pbr, ai_model=model,
@@ -344,7 +345,6 @@ def _produce_retexture(client, kwargs, should_stop, on_progress=None):
                        should_stop=should_stop)
     data = _download_assets(client, task, task_id)
     if text_prompt and image:
-        # 官方约定 image_style_url 优先，text_prompt 被忽略——明确告知，避免用户误以为两者都生效。
         data["note"] = "（同时提供了 image 和 text_prompt：本次以参考图为准，text_prompt 已忽略）"
     return data
 
@@ -366,20 +366,19 @@ def _produce_remesh(client, kwargs, should_stop, on_progress=None):
 # ---------------- 绑定 / 动画 ----------------
 
 def _download_rig_assets(client, task, task_id):
-    """下载绑定产物到 cache/meshy/<task_id>/：rigged FBX(优先) + GLB + 自带 walk/run。
-    绑定/动画接口返回的是 result.*_url 结构（不同于生成类的 model_urls）。"""
+    """下载绑定产物到 cache/meshy/<task_id>/：rigged FBX(优先) + GLB + 自带 walk/run。"""
     dest = config.assets_dir(task_id)
-    res = task.get("result") or {}
+    task = normalize_task(task)
     out = {"task_id": task_id, "rig_task_id": task_id, "asset_dir": dest,
            "fbx": None, "glb": None, "basic_animations": {},
            "consumed_credits": task.get("consumed_credits")}
-    fbx_url = res.get("rigged_character_fbx_url")
-    glb_url = res.get("rigged_character_glb_url")
+    fbx_url = task.get("rigged_character_fbx_url")
+    glb_url = task.get("rigged_character_glb_url")
     if fbx_url:
         out["fbx"] = client.download(fbx_url, os.path.join(dest, "rigged.fbx"))
     if glb_url:
         out["glb"] = client.download(glb_url, os.path.join(dest, "rigged.glb"))
-    ba = res.get("basic_animations") or {}
+    ba = task.get("basic_animations") or {}
     for key, fname in (("walking_fbx_url", "walking.fbx"),
                        ("running_fbx_url", "running.fbx")):
         u = ba.get(key)
@@ -395,11 +394,11 @@ def _download_rig_assets(client, task, task_id):
 def _download_anim_assets(client, task, task_id, label=""):
     """下载单个动作 clip 的 FBX(优先) + GLB。"""
     dest = config.assets_dir(task_id)
-    res = task.get("result") or {}
+    task = normalize_task(task)
     out = {"task_id": task_id, "label": label, "fbx": None, "glb": None,
            "consumed_credits": task.get("consumed_credits")}
-    fbx_url = res.get("animation_fbx_url")
-    glb_url = res.get("animation_glb_url")
+    fbx_url = task.get("animation_fbx_url")
+    glb_url = task.get("animation_glb_url")
     if fbx_url:
         out["fbx"] = client.download(fbx_url, os.path.join(dest, "anim.fbx"))
     if glb_url:
@@ -643,6 +642,7 @@ def run_network_parallel(tool_name, kwargs, count, on_item=None,
 
 def _download_image(client, task, task_id):
     dest = config.assets_dir(task_id)
+    task = normalize_task(task)
     urls = task.get("image_urls") or []
     if not urls:
         raise MeshyError("text-to-image 未返回 image_urls")

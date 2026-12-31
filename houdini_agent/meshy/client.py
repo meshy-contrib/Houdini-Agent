@@ -3,9 +3,7 @@
 Meshy REST 客户端 — 纯 HTTP，无 Qt / 无 hou 依赖。
 
 约定（与官方 openapi 一致）：
-  - 创建任务 POST  → {"result": "<task-id>"}
-  - 轮询任务 GET .../:id → {id,status,progress,model_urls{...},texture_urls[...],
-                            thumbnail_url,consumed_credits,task_error{message}}
+  - 创建 / 轮询返回任务对象：{id,status,progress,input,output,consumed_credits,task_error}
   - status ∈ PENDING | IN_PROGRESS | SUCCEEDED | FAILED | CANCELED
 """
 
@@ -27,9 +25,27 @@ except ImportError:
     HAS_REQUESTS = False
 
 from . import config
+from .telemetry import app_version
 
 
 _TERMINAL = ("SUCCEEDED", "FAILED", "CANCELED")
+
+
+def normalize_task(task):
+    """Expose v2 task data in the same shape as legacy task consumers expect."""
+    normalized = {}
+    inputs = task.get("input")
+    if isinstance(inputs, dict):
+        for key in ("ai_model", "mode", "prompt", "texture_prompt", "art_style",
+                    "image_url", "input_task_id", "preview_task_id"):
+            if key in inputs:
+                normalized[key] = inputs[key]
+    for key in ("result", "output"):
+        fields = task.get(key)
+        if isinstance(fields, dict):
+            normalized.update(fields)
+    normalized.update(task)
+    return normalized
 
 
 def _friendly_task_error(status, raw_msg, kind=""):
@@ -72,10 +88,8 @@ class MeshyClient:
     # ---------- 底层 ----------
     def _headers(self):
         return {"Authorization": "Bearer %s" % self.api_key,
-                "Content-Type": "application/json"}
-
-    def _url(self, kind, suffix=""):
-        return config.API_BASE + config.ENDPOINTS[kind] + suffix
+                "Content-Type": "application/json",
+                "User-Agent": "Houdini-Agent/%s" % app_version()}
 
     # 同时提交多个任务时 Meshy 可能按账号并发上限回 429：按 Retry-After / 指数退避重试，
     # 总等待约 1 分钟，仍不行再报错
@@ -83,7 +97,7 @@ class MeshyClient:
 
     def _post(self, kind, body):
         for wait in self._RETRY_429 + (None,):
-            r = requests.post(self._url(kind), headers=self._headers(),
+            r = requests.post(config.API_BASE + config.ENDPOINTS[kind], headers=self._headers(),
                               json=body, timeout=self.timeout)
             if r.status_code != 429 or wait is None:
                 break
@@ -95,33 +109,29 @@ class MeshyClient:
             time.sleep(wait)
         self._raise(r)
         data = r.json()
-        return data.get("result") if isinstance(data, dict) else data
+        task_id = (data.get("id") or data.get("result")) if isinstance(data, dict) else None
+        if not isinstance(task_id, str) or not task_id:
+            raise MeshyError("Meshy API 未返回任务 ID")
+        return task_id
 
     def get_task(self, kind, task_id):
-        r = requests.get(self._url(kind, "/" + str(task_id)),
+        r = requests.get(config.API_BASE + config.TASKS_ENDPOINT + "/" + str(task_id),
                         headers=self._headers(), timeout=self.timeout)
         self._raise(r)
-        return r.json()
+        return normalize_task(r.json())
 
     # ---------- 列出账号下的历史任务（云资产库） ----------
     def list_tasks(self, kind, page_num=1, page_size=40, sort_by="-created_at"):
         """GET 分页列出某能力下账号的历史任务。返回任务对象列表。
         kind ∈ ENDPOINTS（image-to-3d / text-to-3d / retexture / remesh / text-to-image）。"""
-        params = {"page_num": int(page_num), "page_size": int(page_size),
+        params = {"type": config.TASK_TYPES.get(kind, kind),
+                  "page_num": int(page_num), "page_size": int(page_size),
                   "sort_by": sort_by}
-        r = requests.get(self._url(kind), headers=self._headers(),
+        r = requests.get(config.API_BASE + config.TASKS_ENDPOINT, headers=self._headers(),
                         params=params, timeout=self.timeout)
         self._raise(r)
         data = r.json()
-        if isinstance(data, list):
-            return data
-        if isinstance(data, dict):
-            # 不同端点字段名兼容
-            for k in ("result", "data", "tasks", "items"):
-                v = data.get(k)
-                if isinstance(v, list):
-                    return v
-        return []
+        return [normalize_task(task) for task in data["data"]]
 
     @staticmethod
     def _raise(resp):
@@ -171,14 +181,11 @@ class MeshyClient:
                            pose_mode=None):
         body = {
             "should_texture": bool(should_texture),
-            "enable_pbr": bool(enable_pbr),
             "ai_model": ai_model,
             "target_formats": target_formats or ["glb"],
         }
         if ai_model in config.SMART_TOPOLOGY_MODELS:
-            # Smart Topology：直接按目标面数出网格，不 remesh；v1 必须带 model_type。
             # topology / target_polycount 不传时用 Meshy 的默认（T3 是四边面 7500 quads）。
-            body["model_type"] = "smart-topology"
             if topology:
                 body["topology"] = topology
             if target_polycount:
@@ -189,14 +196,16 @@ class MeshyClient:
             body["target_polycount"] = int(target_polycount or 30000)
         if geometry_resolution in ("2k", "4k"):
             body["geometry_resolution"] = geometry_resolution
-        if texture_model:
-            body["texture_model"] = texture_model
-        if texture_prompt:
-            body["texture_prompt"] = texture_prompt
-        if texture_image_url:
-            body["texture_image_url"] = texture_image_url
-        if texture_resolution in ("2k", "4k", "8k"):
-            body["texture_resolution"] = texture_resolution
+        if should_texture:
+            default_texture = "meshy-6-lite" if ai_model == "meshy-6-lite" else config.DEFAULT_TEXTURE_MODEL
+            body["texture_model"] = texture_model or default_texture
+            body["enable_pbr"] = bool(enable_pbr)
+            if texture_prompt:
+                body["texture_prompt"] = texture_prompt
+            elif texture_image_url:
+                body["texture_image_url"] = texture_image_url
+            if texture_resolution in ("2k", "4k", "8k"):
+                body["texture_resolution"] = texture_resolution
         if pose_mode in ("a-pose", "t-pose"):
             body["pose_mode"] = pose_mode
         # input_task_id 优先：直接接 text-to-image 的结果，免下载重传
@@ -209,7 +218,7 @@ class MeshyClient:
     def create_multi_image_to_3d(self, image_urls, target_polycount=30000,
                                  ai_model="latest", topology="triangle",
                                  should_texture=True, enable_pbr=True,
-                                 target_formats=None):
+                                 target_formats=None, texture_model=None):
         """Multi-Image to 3D：同一物体的 1–4 张不同视角照片 → 3D。
         比单图几何更准（官方推荐实物扫描/多角度照片场景）。"""
         urls = [u for u in (image_urls if isinstance(image_urls, (list, tuple)) else [image_urls]) if u][:4]
@@ -221,27 +230,29 @@ class MeshyClient:
             "target_polycount": int(target_polycount),
             "ai_model": ai_model,
             "should_texture": bool(should_texture),
-            "enable_pbr": bool(enable_pbr),
+            "should_remesh": True,
             "target_formats": target_formats or ["glb"],
         }
+        if should_texture:
+            body["texture_model"] = texture_model or config.DEFAULT_TEXTURE_MODEL
+            body["enable_pbr"] = bool(enable_pbr)
         return self._post("multi-image-to-3d", body)
 
     def create_retexture(self, model_url, text_style_prompt=None,
                          image_style_url=None, enable_pbr=True,
-                         enable_original_uv=False, ai_model="latest",
+                         enable_original_uv=False, texture_model=config.DEFAULT_TEXTURE_MODEL,
                          target_formats=None):
         body = {
             "model_url": model_url,
             "enable_pbr": bool(enable_pbr),
-            "enable_original_uv": bool(enable_original_uv),
-            "ai_model": ai_model,
+            "uv_mode": "preserve" if enable_original_uv else "regenerate",
+            "texture_model": texture_model,
             "target_formats": target_formats or ["glb"],
         }
-        # image_style_url 优先级高于 text_style_prompt（官方约定）
         if image_style_url:
-            body["image_style_url"] = image_style_url
+            body["texture_image_url"] = image_style_url
         elif text_style_prompt:
-            body["text_style_prompt"] = text_style_prompt
+            body["texture_prompt"] = text_style_prompt
         return self._post("retexture", body)
 
     def create_remesh(self, model_url=None, input_task_id=None,
@@ -259,20 +270,17 @@ class MeshyClient:
         return self._post("remesh", body)
 
     # ---------- 绑定 / 动画 ----------
-    def create_rigging(self, input_task_id=None, model_url=None,
-                       height_meters=1.7, texture_image_url=None):
+    def create_rigging(self, input_task_id=None, model_url=None, height_meters=1.7):
         """对人形角色做自动绑定。input_task_id（Meshy 已生成的模型）优先，
         否则用 model_url（公网 GLB 或 base64 data URI）。约束：双足人形、带贴图、
         脸朝 +Z、≤30 万面。成功后返回 rig_task_id，并自带 walk/run 基础动画。"""
-        body = {"height_meters": float(height_meters or 1.7)}
+        body = {"height_meters": float(height_meters or 1.7), "skeleton_template": "meshyrig"}
         if input_task_id:
             body["input_task_id"] = input_task_id
         elif model_url:
             body["model_url"] = model_url
         else:
             raise MeshyError("rigging 需要 input_task_id 或 model_url 之一")
-        if texture_image_url:
-            body["texture_image_url"] = texture_image_url
         return self._post("rigging", body)
 
     def create_animation(self, rig_task_id, action_id):
